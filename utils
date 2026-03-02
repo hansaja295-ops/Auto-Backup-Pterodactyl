@@ -1,0 +1,148 @@
+#!/bin/bash
+
+# Module: Utility Functions
+
+show_progress() {
+    local percent=$1
+    local filled=$((percent / 2))
+    local empty=$((50 - filled))
+    local bar=$(printf "%${filled}s" | tr ' ' '█')
+    local space=$(printf "%${empty}s" | tr ' ' '░')
+    
+    echo -ne "\r${CYAN}[${bar}${space}] ${percent}%${NC}"
+}
+
+check_dependencies() {
+    local deps=("curl" "jq" "mysql" "mysqldump" "tar")
+    local missing=()
+    
+    for dep in "${deps[@]}"; do
+        if ! command -v "$dep" &> /dev/null; then
+            missing+=("$dep")
+        fi
+    done
+    
+    if [ ${#missing[@]} -ne 0 ]; then
+        echo -e "${RED}❌ Dependencies missing: ${missing[*]}${NC}"
+        echo -e "${YELLOW}Install with: apt-get install ${missing[*]}${NC}"
+        exit 1
+    fi
+}
+
+show_status() {
+    show_banner
+    
+    echo -e "${BOLD}${WHITE}📊 SYSTEM STATUS${NC}\n"
+    
+    # Check Pterodactyl Panel
+    if systemctl is-active --quiet pteroq; then
+        echo -e "🖥️  Panel: ${GREEN}● Running${NC}"
+    else
+        echo -e "🖥️  Panel: ${RED}○ Stopped${NC}"
+    fi
+    
+    # Check Wings
+    if systemctl is-active --quiet wings; then
+        echo -e "🛸 Wings: ${GREEN}● Running${NC}"
+    else
+        echo -e "🛸 Wings: ${RED}○ Stopped${NC}"
+    fi
+    
+    # Check Database
+    if systemctl is-active --quiet mysql; then
+        echo -e "🗄️  Database: ${GREEN}● Running${NC}"
+    else
+        echo -e "🗄️  Database: ${RED}○ Stopped${NC}"
+    fi
+    
+    # Backup Stats
+    local backup_count=$(ls -1 "$BACKUP_DIR"/*.tar.gz 2>/dev/null | wc -l)
+    local latest_backup=$(ls -t "$BACKUP_DIR"/*.tar.gz 2>/dev/null | head -1)
+    local backup_size="0"
+    
+    if [ -n "$latest_backup" ]; then
+        backup_size=$(du -h "$latest_backup" | cut -f1)
+        latest_backup=$(basename "$latest_backup" | sed 's/backup_\(.*\)\.tar\.gz/\1/')
+    else
+        latest_backup="No backup yet"
+    fi
+    
+    echo -e "\n${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "${BOLD}${WHITE}BACKUP STATISTICS${NC}"
+    echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "📦 Total Backups: ${YELLOW}$backup_count${NC}"
+    echo -e "🕐 Latest Backup: ${BLUE}$latest_backup${NC}"
+    echo -e "💾 Latest Size: ${GREEN}$backup_size${NC}"
+    echo -e "📁 Backup Location: ${PURPLE}$BACKUP_DIR${NC}"
+    
+    echo -ne "\n${BOLD}${WHITE}Tekan Enter untuk kembali...${NC}"
+    read -r
+}
+
+list_backups() {
+    show_banner
+    
+    echo -e "${BOLD}${WHITE}📋 DAFTAR BACKUP${NC}\n"
+    
+    local backups=($(ls -t "$BACKUP_DIR"/*.tar.gz 2>/dev/null))
+    
+    if [ ${#backups[@]} -eq 0 ]; then
+        echo -e "${YELLOW}⚠️  Belum ada backup tersedia.${NC}"
+    else
+        printf "${CYAN}%-20s %-15s %-15s %-20s${NC}\n" "Backup ID" "Size" "Type" "Created"
+        echo -e "${CYAN}──────────────────────────────────────────────────────${NC}"
+        
+        for backup in "${backups[@]}"; do
+            local backup_name=$(basename "$backup" .tar.gz | sed 's/backup_//')
+            local backup_size=$(du -h "$backup" | cut -f1)
+            local backup_date=$(echo "$backup_name" | sed 's/\([0-9]\{8\}\)_\([0-9]\{6\}\)/\1 \2/')
+            
+            printf "${WHITE}%-20s ${GREEN}%-15s ${BLUE}%-15s ${YELLOW}%-20s${NC}\n" \
+                "$backup_name" "$backup_size" "Full" "$backup_date"
+        done
+    fi
+    
+    echo -ne "\n${BOLD}${WHITE}Tekan Enter untuk kembali...${NC}"
+    read -r
+}
+
+config_menu() {
+    show_banner
+    
+    echo -e "${BOLD}${WHITE}⚙️  KONFIGURASI${NC}\n"
+    
+    if [ -f "$CONFIG_FILE" ]; then
+        source "$CONFIG_FILE"
+        
+        echo -e "${CYAN}Konfigurasi Saat Ini:${NC}"
+        echo -e "📌 Panel URL: ${GREEN}$PANEL_URL${NC}"
+        echo -e "🗄️  Database: ${BLUE}$DB_NAME@$DB_HOST${NC}"
+        echo -e "📁 Panel Path: ${YELLOW}$PANEL_PATH${NC}"
+        echo -e "💾 Keep Backups: ${PURPLE}$KEEP_BACKUPS${NC}"
+        echo -e "🕐 Auto Backup: ${GREEN}$AUTO_BACKUP${NC}"
+        
+        echo -e "\n${YELLOW}1. Edit Konfigurasi${NC}"
+        echo -e "${RED}2. Reset Konfigurasi${NC}"
+        echo -e "${BLUE}3. Kembali${NC}"
+        
+        echo -ne "\nPilih: "
+        read -r config_choice
+        
+        case $config_choice in
+            1) first_time_config ;;
+            2) rm -f "$CONFIG_FILE"; echo -e "${GREEN}Konfigurasi direset!${NC}"; sleep 2 ;;
+            3) return ;;
+            *) invalid_option ;;
+        esac
+    else
+        first_time_config
+    fi
+}
+
+invalid_option() {
+    echo -e "${RED}Pilihan tidak valid!${NC}"
+    sleep 2
+}
+
+# Check dependencies sebelum running
+check_dependencies
